@@ -1471,7 +1471,10 @@ function normalizeKaizen(k) {
   const photoAtt = (side) => atts.filter((a) => a && a.kind === "photo" && a.side === side).map((a) => a.dataUrl).filter(Boolean);
   return {
     ...k,
-    images: { before: [...asList(k.images?.before), ...photoAtt("before")], after: [...asList(k.images?.after), ...photoAtt("after")] },
+    images: {
+      before: [...asList(k.images?.before), ...photoAtt("before")].map(normalizeDriveUrl),
+      after: [...asList(k.images?.after), ...photoAtt("after")].map(normalizeDriveUrl),
+    },
     categories: Array.isArray(k.categories) ? k.categories : [],
     attachments: atts.filter((a) => !(a && a.kind === "photo")),
     members: Array.isArray(k.members) ? k.members : [],
@@ -1832,17 +1835,37 @@ const describePhotoError = (file, err) => {
   if (err && err.message === "not-image") return `${n} ไม่ใช่ไฟล์รูปภาพ`;
   return `${n} อ่านรูปไม่ได้ (รองรับ JPG / PNG / WebP ไฟล์ HEIC จากบางเครื่องต้องแปลงเป็น JPG ก่อน หรือถ่ายรูปใหม่)`;
 };
-// รูปจาก Google Drive: ถ้าลิงก์แบบเดิมโหลดไม่ขึ้น ลองลิงก์สำรองให้อัตโนมัติ
+// แปลง Google Drive URL แบบเก่า (uc?export=view, /file/d/) ให้เป็น lh3 URL ที่ embed ได้
+// URL รูปแบบ drive.google.com/uc?export=view ถูก Google บล็อกสำหรับ embed จากเว็บภายนอกแล้ว
+function normalizeDriveUrl(url) {
+  if (!url || typeof url !== "string") return url;
+  // ถ้าเป็น data URL หรือ lh3 URL อยู่แล้ว ไม่ต้องแปลง
+  if (url.startsWith("data:") || url.includes("lh3.googleusercontent.com")) return url;
+  // ดึง file ID จาก URL แบบต่างๆ ของ Google Drive
+  const m = url.match(/[?&]id=([\w-]+)|\/d\/([\w-]+)/);
+  const id = m && (m[1] || m[2]);
+  if (!id) return url;
+  return `https://lh3.googleusercontent.com/d/${id}=w1600`;
+}
+
+// รูปจาก Google Drive: ถ้าลิงก์โหลดไม่ขึ้น ลองลิงก์สำรองให้อัตโนมัติ
 function onDriveImgError(e) {
   const img = e.currentTarget;
   const m = String(img.src).match(/[?&]id=([\w-]+)|\/d\/([\w-]+)/);
   const id = m && (m[1] || m[2]);
   if (!id) return;
-  const chain = [`https://lh3.googleusercontent.com/d/${id}=w1600`, `https://drive.google.com/thumbnail?id=${id}&sz=w1600`];
+  const chain = [
+    `https://lh3.googleusercontent.com/d/${id}=w1600`,
+    `https://drive.google.com/thumbnail?id=${id}&sz=w1600`,
+    `https://drive.google.com/uc?export=view&id=${id}`,
+  ];
+  // ข้าม URL ที่ลองแล้วซ้ำ (เพราะ normalizeDriveUrl อาจแปลงเป็น lh3 ไปแล้ว)
+  const current = img.src;
+  const remaining = chain.filter((u) => u !== current);
   const step = Number(img.dataset.fb || 0);
-  if (step < chain.length) {
+  if (step < remaining.length) {
     img.dataset.fb = String(step + 1);
-    img.src = chain[step];
+    img.src = remaining[step];
   }
 }
 
@@ -1856,11 +1879,12 @@ function ImageBox({ label, src, onChange, editable, labelClassName, onZoom, boxC
       >
         {src ? (
           <img
-            src={src}
+            src={normalizeDriveUrl(src)}
             alt={label}
             className="w-full h-full object-cover"
             style={onZoom ? { cursor: "zoom-in" } : undefined}
             onClick={onZoom ? () => onZoom(src) : undefined}
+            onError={onDriveImgError}
           />
         ) : (
           <div className="flex flex-col items-center gap-1" style={{ color: "#AEB6C2" }}>
@@ -6090,7 +6114,10 @@ function normalizeOpl(o) {
     status: OPL_STATUS[o.status] ? o.status : "draft",
     why: o.why || "", note: o.note || "", preparedBy: o.preparedBy || "", reviewedBy: o.reviewedBy || "", reviewedAt: o.reviewedAt || "",
     keyPoints: arr(o.keyPoints), dos: arr(o.dos), donts: arr(o.donts), pillars: arr(o.pillars), acks: arr(o.acks), history: arr(o.history),
-    images: { before: [...asList(o.images?.before), ...photoAtt("before")], after: [...asList(o.images?.after), ...photoAtt("after")] },
+    images: {
+      before: [...asList(o.images?.before), ...photoAtt("before")].map(normalizeDriveUrl),
+      after: [...asList(o.images?.after), ...photoAtt("after")].map(normalizeDriveUrl),
+    },
     attachments: atts.filter((a) => !(a && a.kind === "photo")),
   };
 }
